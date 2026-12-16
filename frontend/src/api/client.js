@@ -6,6 +6,7 @@ export class ApiError extends Error {
     code = 'API_ERROR',
     message = 'Request failed.',
     fields = {},
+    alternativeRooms = [],
     isNetworkError = false,
   }) {
     super(message);
@@ -13,6 +14,7 @@ export class ApiError extends Error {
     this.status = status;
     this.code = code;
     this.fields = fields && typeof fields === 'object' ? fields : {};
+    this.alternativeRooms = Array.isArray(alternativeRooms) ? alternativeRooms : [];
     this.isNetworkError = isNetworkError;
   }
 }
@@ -81,6 +83,7 @@ export async function apiRequest(path, options = {}) {
         code: parsed.error.code || 'API_ERROR',
         message: parsed.error.message || `Request failed with status ${response.status}.`,
         fields: parsed.error.fields || {},
+        alternativeRooms: parsed.error.alternative_rooms || [],
         isNetworkError: false,
       });
     }

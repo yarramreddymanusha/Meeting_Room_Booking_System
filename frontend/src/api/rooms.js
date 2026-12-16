@@ -6,3 +6,22 @@ export function fetchRooms(minCapacity) {
     params: minCapacity ? { min_capacity: minCapacity } : undefined,
   });
 }
+
+export function fetchRoomAvailability({
+  roomId,
+  minCapacity,
+  startAt,
+  endAt,
+  excludeBookingId,
+} = {}) {
+  return apiRequest('/availability', {
+    method: 'GET',
+    params: {
+      room_id: roomId || undefined,
+      min_capacity: minCapacity || undefined,
+      start_at: startAt || undefined,
+      end_at: endAt || undefined,
+      exclude_booking_id: excludeBookingId || undefined,
+    },
+  });
+}

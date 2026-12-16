@@ -54,6 +54,7 @@ export default function EditBookingPage() {
       if (error instanceof ApiError && error.status === 409) {
         queryClient.invalidateQueries({ queryKey: ['bookings'] });
         queryClient.invalidateQueries({ queryKey: ['booking', id] });
+        queryClient.invalidateQueries({ queryKey: ['availability'] });
       }
     },
   });
@@ -146,6 +147,7 @@ export default function EditBookingPage() {
       ) : (
         <BookingForm
           mode="edit"
+          bookingId={booking.id}
           rooms={rooms}
           initialValues={{
             employee_name: booking.employee_name,

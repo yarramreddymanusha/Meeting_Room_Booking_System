@@ -39,6 +39,7 @@ export default function CreateBookingPage() {
     onError: (error) => {
       if (error instanceof ApiError && error.status === 409) {
         queryClient.invalidateQueries({ queryKey: ['bookings'] });
+        queryClient.invalidateQueries({ queryKey: ['availability'] });
       }
     },
   });

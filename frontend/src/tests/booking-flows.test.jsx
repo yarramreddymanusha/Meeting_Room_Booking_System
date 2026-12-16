@@ -660,3 +660,195 @@ describe('BookingsPage Cancel Mutation Flow (T034)', () => {
     });
   });
 });
+
+describe('Alternative Room Suggestions', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const THREE_ROOMS = [
+    ...SAMPLE_ROOMS,
+    {
+      id: 5,
+      name: 'Boardroom',
+      capacity: 16,
+      location: 'Floor 3 - Executive Suite',
+      is_active: true,
+    },
+  ];
+
+  it('suggests larger rooms when attendees exceed selected room capacity and switches on click', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResponse(THREE_ROOMS));
+
+    renderApp(['/bookings/new?room_id=1']);
+    await screen.findByLabelText('Room');
+
+    fireEvent.change(screen.getByLabelText('Attendees'), {
+      target: { value: '6' },
+    });
+
+    const region = await screen.findByRole('region', {
+      name: 'Alternative room suggestions',
+    });
+    expect(
+      within(region).getByText("6 attendees exceed Huddle Pod A's capacity (4 seats)."),
+    ).toBeInTheDocument();
+    expect(
+      within(region).getByRole('button', { name: /Synergy Room/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(region).getByRole('button', { name: /Boardroom/i }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(region).getByRole('button', { name: /Synergy Room/i }));
+    expect(screen.getByLabelText('Room')).toHaveValue('3');
+    expect(
+      screen.queryByRole('region', { name: 'Alternative room suggestions' }),
+    ).not.toBeInTheDocument();
+
+    // When attendees exceed all active rooms, show clear no-room message
+    fireEvent.change(screen.getByLabelText('Attendees'), {
+      target: { value: '30' },
+    });
+    const noRoomRegion = await screen.findByRole('region', {
+      name: 'Alternative room suggestions',
+    });
+    expect(
+      within(noRoomRegion).getByText('No active rooms accommodate 30 attendees.'),
+    ).toBeInTheDocument();
+  });
+
+  it('proactively suggests available rooms when selected room has a time conflict', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input);
+      if (url.startsWith('/api/rooms')) {
+        return Promise.resolve(jsonResponse(THREE_ROOMS));
+      }
+      if (url.startsWith('/api/availability')) {
+        if (url.includes('room_id=1')) {
+          return Promise.resolve(
+            jsonResponse({
+              selected_room_id: 1,
+              selected_room_active: true,
+              selected_room_capacity: 4,
+              selected_room_available: false,
+              unavailability_reason: 'time_conflict',
+              alternatives: [THREE_ROOMS[1]],
+            }),
+          );
+        }
+        return Promise.resolve(
+          jsonResponse({
+            selected_room_id: 3,
+            selected_room_active: true,
+            selected_room_capacity: 8,
+            selected_room_available: true,
+            unavailability_reason: null,
+            alternatives: [],
+          }),
+        );
+      }
+      return Promise.resolve(jsonResponse([]));
+    });
+
+    renderApp(['/bookings/new?room_id=1']);
+    await screen.findByLabelText('Room');
+
+    fireEvent.change(screen.getByLabelText('Date (IST)'), {
+      target: { value: '2099-12-17' },
+    });
+    fireEvent.change(screen.getByLabelText('Start time (IST)'), {
+      target: { value: '10:00' },
+    });
+    fireEvent.change(screen.getByLabelText('End time (IST)'), {
+      target: { value: '11:00' },
+    });
+    fireEvent.change(screen.getByLabelText('Attendees'), {
+      target: { value: '4' },
+    });
+
+    const region = await screen.findByRole('region', {
+      name: 'Alternative room suggestions',
+    });
+    expect(
+      within(region).getByText('Huddle Pod A is unavailable for 10:00 – 11:00 IST.'),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(region).getByRole('button', { name: /Synergy Room/i }));
+    expect(screen.getByLabelText('Room')).toHaveValue('3');
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole('region', { name: 'Alternative room suggestions' }),
+      ).not.toBeInTheDocument();
+    });
+  });
+
+  it('displays alternative_rooms from 409 BOOKING_CONFLICT and passes exclude_booking_id in edit mode', async () => {
+    const availabilityCalls = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.startsWith('/api/rooms')) {
+        return Promise.resolve(jsonResponse(THREE_ROOMS));
+      }
+      if (url.startsWith('/api/availability')) {
+        availabilityCalls.push(url);
+        return Promise.resolve(jsonResponse([]));
+      }
+      if (url === '/api/bookings/12' && (!init || init.method === 'GET')) {
+        return Promise.resolve(
+          jsonResponse({
+            id: 12,
+            room_id: 1,
+            room_name: 'Huddle Pod A',
+            room_capacity: 4,
+            room_location: 'Floor 1 - North Wing',
+            employee_name: 'Asha',
+            title: 'Sprint sync',
+            attendees: 3,
+            start_at: '2099-12-17T10:00:00+05:30',
+            end_at: '2099-12-17T11:00:00+05:30',
+            status: 'active',
+          }),
+        );
+      }
+      if (url === '/api/bookings/12' && init?.method === 'PUT') {
+        return Promise.resolve(
+          jsonResponse(
+            {
+              error: {
+                code: 'BOOKING_CONFLICT',
+                message: 'Room is already booked for the selected time slot.',
+                fields: {},
+                alternative_rooms: [THREE_ROOMS[2]],
+              },
+            },
+            409,
+          ),
+        );
+      }
+      return Promise.resolve(jsonResponse([]));
+    });
+
+    renderApp(['/bookings/12/edit']);
+    expect(await screen.findByLabelText('Room')).toHaveValue('1');
+
+    await waitFor(() => {
+      expect(
+        availabilityCalls.some((u) => u.includes('exclude_booking_id=12')),
+      ).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    const region = await screen.findByRole('region', {
+      name: 'Alternative room suggestions',
+    });
+    expect(
+      within(region).getByRole('button', { name: /Boardroom/i }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(region).getByRole('button', { name: /Boardroom/i }));
+    expect(screen.getByLabelText('Room')).toHaveValue('5');
+  });
+});

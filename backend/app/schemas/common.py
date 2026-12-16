@@ -3,6 +3,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from app.core.clock import IST
+from app.schemas.room import RoomResponse
 
 
 def format_ist_isoformat(dt: datetime) -> str:
@@ -18,6 +19,7 @@ class ErrorDetail(BaseModel):
     code: str
     message: str
     fields: dict[str, str] = Field(default_factory=dict)
+    alternative_rooms: list[RoomResponse] | None = None
 
 
 class ErrorEnvelope(BaseModel):

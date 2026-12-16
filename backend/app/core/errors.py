@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.schemas.common import ErrorDetail, ErrorEnvelope
+from app.schemas.room import RoomResponse
 
 logger = logging.getLogger("app.errors")
 
@@ -34,10 +35,12 @@ class AppError(Exception):
         fields: dict[str, str] | None = None,
         code: str | None = None,
         status_code: int | None = None,
+        alternative_rooms: list[RoomResponse] | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
         self.fields: dict[str, str] = dict(fields) if fields else {}
+        self.alternative_rooms: list[RoomResponse] | None = alternative_rooms
         if code is not None:
             self.code = code
         if status_code is not None:
@@ -84,15 +87,20 @@ def _error_response(
     code: str,
     message: str,
     fields: dict[str, str] | None = None,
+    alternative_rooms: list[RoomResponse] | None = None,
 ) -> JSONResponse:
     envelope = ErrorEnvelope(
         error=ErrorDetail(
             code=code,
             message=message,
             fields=fields or {},
+            alternative_rooms=alternative_rooms,
         )
     )
-    return JSONResponse(status_code=status_code, content=envelope.model_dump())
+    return JSONResponse(
+        status_code=status_code,
+        content=envelope.model_dump(exclude_none=True),
+    )
 
 
 def _extract_field_errors(errors: list[Any]) -> dict[str, str]:
@@ -135,6 +143,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             code=exc.code,
             message=exc.message,
             fields=exc.fields,
+            alternative_rooms=exc.alternative_rooms,
         )
 
     @app.exception_handler(RequestValidationError)

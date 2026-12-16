@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import { fetchRoomAvailability } from '../../api/rooms';
 import { toIstIsoString } from '../../utils/datetime';
 
 export default function BookingForm({
   mode = 'create',
+  bookingId = null,
   rooms = [],
   initialValues,
   onSubmit,
@@ -24,10 +27,12 @@ export default function BookingForm({
   });
   const [clientErrors, setClientErrors] = useState({});
   const [hiddenServerFields, setHiddenServerFields] = useState({});
+  const [isBannerDismissed, setIsBannerDismissed] = useState(false);
   const submitLockRef = useRef(false);
 
   useEffect(() => {
     setHiddenServerFields({});
+    setIsBannerDismissed(false);
   }, [submitError]);
 
   useEffect(() => {
@@ -39,6 +44,69 @@ export default function BookingForm({
   const selectedRoom = rooms.find(
     (room) => String(room.id) === String(values.room_id),
   );
+
+  const trimmedAttendeesValue = String(values.attendees).trim();
+  const attendeesCount = /^[1-9]\d*$/.test(trimmedAttendeesValue)
+    ? Number(trimmedAttendeesValue)
+    : null;
+  const isCapacityExceeded = Boolean(
+    selectedRoom && attendeesCount !== null && attendeesCount > selectedRoom.capacity,
+  );
+
+  const trimmedDateValue = values.date.trim();
+  const trimmedStartValue = values.start_time.trim();
+  const trimmedEndValue = values.end_time.trim();
+  let windowStartIso = '';
+  let windowEndIso = '';
+  let isValidFutureWindow = false;
+  if (
+    /^\d{4}-\d{2}-\d{2}$/.test(trimmedDateValue) &&
+    /^\d{2}:\d{2}$/.test(trimmedStartValue) &&
+    /^\d{2}:\d{2}$/.test(trimmedEndValue)
+  ) {
+    windowStartIso = toIstIsoString(trimmedDateValue, trimmedStartValue);
+    windowEndIso = toIstIsoString(trimmedDateValue, trimmedEndValue);
+    const startMs = Date.parse(windowStartIso);
+    const endMs = Date.parse(windowEndIso);
+    const floorNowMs = Math.floor(Date.now() / 60000) * 60000;
+    isValidFutureWindow =
+      !Number.isNaN(startMs) &&
+      !Number.isNaN(endMs) &&
+      endMs > startMs &&
+      startMs >= floorNowMs;
+  }
+
+  const availabilityQuery = useQuery({
+    queryKey: [
+      'availability',
+      values.room_id || null,
+      attendeesCount || 1,
+      isValidFutureWindow ? windowStartIso : null,
+      isValidFutureWindow ? windowEndIso : null,
+      bookingId || null,
+    ],
+    queryFn: () =>
+      fetchRoomAvailability({
+        roomId: values.room_id,
+        minCapacity: attendeesCount || 1,
+        startAt: windowStartIso,
+        endAt: windowEndIso,
+        excludeBookingId: bookingId || undefined,
+      }),
+    enabled: Boolean(selectedRoom && isValidFutureWindow),
+    staleTime: 10_000,
+    retry: false,
+  });
+
+  const rawAvailability = availabilityQuery.data;
+  const availability =
+    rawAvailability &&
+    typeof rawAvailability === 'object' &&
+    !Array.isArray(rawAvailability) &&
+    typeof rawAvailability.selected_room_available === 'boolean' &&
+    Array.isArray(rawAvailability.alternatives)
+      ? rawAvailability
+      : null;
 
   const serverFields =
     submitError?.fields && typeof submitError.fields === 'object'
@@ -63,6 +131,16 @@ export default function BookingForm({
       [fieldName]: nextValue,
     }));
 
+    if (
+      fieldName === 'room_id' ||
+      fieldName === 'date' ||
+      fieldName === 'start_time' ||
+      fieldName === 'end_time' ||
+      fieldName === 'attendees'
+    ) {
+      setIsBannerDismissed(true);
+    }
+
     setClientErrors((prev) => {
       const next = { ...prev };
       delete next[fieldName];
@@ -84,8 +162,14 @@ export default function BookingForm({
         next.start_at = true;
         next.end_at = true;
       }
+      if (fieldName === 'room_id') next.attendees = true;
       return next;
     });
+  };
+
+  const handleSelectSuggestedRoom = (altRoom) => {
+    handleChange('room_id', String(altRoom.id));
+    setIsBannerDismissed(true);
   };
 
   const validateAndBuildPayload = () => {
@@ -179,6 +263,7 @@ export default function BookingForm({
     const payload = validateAndBuildPayload();
     if (!payload) return;
 
+    setIsBannerDismissed(false);
     submitLockRef.current = true;
     onSubmit(payload);
   };
@@ -187,7 +272,7 @@ export default function BookingForm({
     submitLabel || (mode === 'edit' ? 'Save changes' : 'Create booking');
 
   let bannerMessage = '';
-  if (submitError) {
+  if (submitError && !isBannerDismissed) {
     if (submitError.isNetworkError) {
       bannerMessage =
         'Connection lost while submitting. The booking status is unknown — please check Bookings before submitting again.';
@@ -196,6 +281,86 @@ export default function BookingForm({
     } else {
       bannerMessage = 'Unable to save booking. Please check your entries and try again.';
     }
+  }
+
+  let suggestionPanel = null;
+  if (isCapacityExceeded && selectedRoom && attendeesCount !== null) {
+    const serverCapacityAlternatives =
+      !isBannerDismissed &&
+      submitError?.status === 422 &&
+      Array.isArray(submitError.alternativeRooms) &&
+      submitError.alternativeRooms.length > 0
+        ? submitError.alternativeRooms
+        : null;
+
+    const candidateRooms =
+      isValidFutureWindow && availability
+        ? availability.alternatives
+        : serverCapacityAlternatives ??
+          rooms.filter(
+            (room) => room.id !== selectedRoom.id && room.capacity >= attendeesCount,
+          );
+
+    const hasLargerRooms = rooms.some(
+      (room) => room.id !== selectedRoom.id && room.capacity >= attendeesCount,
+    );
+
+    let description = `Other rooms that fit ${attendeesCount} attendees:`;
+    if (candidateRooms.length > 0) {
+      description =
+        isValidFutureWindow && availability
+          ? `Available rooms that fit ${attendeesCount} attendees for ${trimmedStartValue} – ${trimmedEndValue} IST:`
+          : `Other rooms that fit ${attendeesCount} attendees:`;
+    } else if (isValidFutureWindow && availability && hasLargerRooms) {
+      description = `Larger rooms exist, but none are available for ${trimmedStartValue} – ${trimmedEndValue} IST. Try another date or time.`;
+    } else {
+      description = `No active rooms accommodate ${attendeesCount} attendees.`;
+    }
+
+    suggestionPanel = {
+      title: `${attendeesCount} attendees exceed ${selectedRoom.name}'s capacity (${selectedRoom.capacity} seats).`,
+      description,
+      rooms: candidateRooms,
+    };
+  } else if (selectedRoom) {
+    const hasProactiveConflict =
+      availability?.selected_room_available === false &&
+      availability?.unavailability_reason === 'time_conflict';
+    const hasReactiveConflict =
+      !isBannerDismissed &&
+      submitError?.status === 409 &&
+      submitError?.code === 'BOOKING_CONFLICT';
+
+    if (hasProactiveConflict || hasReactiveConflict) {
+      const conflictAlternatives =
+        availability && availability.selected_room_available === false
+          ? availability.alternatives
+          : Array.isArray(submitError?.alternativeRooms)
+            ? submitError.alternativeRooms
+            : [];
+
+      const capacitySuffix = attendeesCount ? ` (${attendeesCount}+ seats)` : '';
+      const fittingSuffix = attendeesCount ? ` fitting ${attendeesCount} attendees` : '';
+      const title = isValidFutureWindow
+        ? `${selectedRoom.name} is unavailable for ${trimmedStartValue} – ${trimmedEndValue} IST.`
+        : `${selectedRoom.name} is already booked for the selected time slot.`;
+      const description =
+        conflictAlternatives.length > 0
+          ? `Suggested alternative rooms${capacitySuffix}:`
+          : `No other active rooms${fittingSuffix} are available for this time slot. Try adjusting the date or time.`;
+
+      suggestionPanel = {
+        title,
+        description,
+        rooms: conflictAlternatives,
+      };
+    }
+  } else if (noticeMessage && !selectedRoom && rooms.length > 0) {
+    suggestionPanel = {
+      title: 'Choose an available room instead:',
+      description: 'Select an active room below to continue your booking.',
+      rooms,
+    };
   }
 
   return (
@@ -398,6 +563,35 @@ export default function BookingForm({
             </div>
           </div>
         </fieldset>
+
+        {suggestionPanel ? (
+          <div
+            className="room-suggestions-panel"
+            role="region"
+            aria-label="Alternative room suggestions"
+          >
+            <p className="room-suggestions-title">{suggestionPanel.title}</p>
+            <p className="room-suggestions-description">{suggestionPanel.description}</p>
+            {suggestionPanel.rooms.length > 0 ? (
+              <div className="room-suggestions-list">
+                {suggestionPanel.rooms.map((altRoom) => (
+                  <button
+                    key={altRoom.id}
+                    type="button"
+                    className="suggestion-room-btn"
+                    onClick={() => handleSelectSuggestedRoom(altRoom)}
+                    disabled={isPending}
+                  >
+                    <span className="suggestion-room-name">{altRoom.name}</span>
+                    <span className="suggestion-room-meta">
+                      {altRoom.capacity} seats · {altRoom.location}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         {bannerMessage ? (
           <div className="status-banner status-banner-error" role="alert">

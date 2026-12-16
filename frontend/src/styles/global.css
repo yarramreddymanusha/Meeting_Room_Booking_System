@@ -630,6 +630,72 @@ textarea {
   color: var(--color-ink-muted);
 }
 
+.room-suggestions-panel {
+  padding: var(--space-md);
+  border-radius: var(--radius-md);
+  background-color: var(--color-canvas-soft);
+  border: 1px solid var(--color-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.room-suggestions-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
+.room-suggestions-description {
+  font-size: 13px;
+  color: var(--color-ink-secondary);
+}
+
+.room-suggestions-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin-top: var(--space-xxs);
+}
+
+.suggestion-room-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-hairline);
+  background-color: var(--color-surface);
+  color: var(--color-ink);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.suggestion-room-btn:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  background-color: var(--color-canvas);
+  box-shadow: var(--shadow-level-1);
+}
+
+.suggestion-room-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.suggestion-room-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-primary);
+}
+
+.suggestion-room-meta {
+  font-size: 12px;
+  color: var(--color-ink-muted);
+}
+
 .form-actions {
   display: flex;
   align-items: center;

@@ -4,8 +4,13 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.errors import validation_error_from_pydantic
-from app.schemas.room import RoomFilterParams, RoomResponse
-from app.services.rooms import list_active_rooms
+from app.schemas.room import (
+    AvailabilityQueryParams,
+    RoomAvailabilityResponse,
+    RoomFilterParams,
+    RoomResponse,
+)
+from app.services.rooms import check_room_availability, list_active_rooms
 
 router = APIRouter(tags=["rooms"])
 
@@ -21,3 +26,33 @@ def get_rooms(
     except ValidationError as exc:
         raise validation_error_from_pydantic(exc) from exc
     return list_active_rooms(db, min_capacity=filters.min_capacity)
+
+
+@router.get("/availability", response_model=RoomAvailabilityResponse)
+def get_room_availability(
+    room_id: str | None = Query(default=None),
+    min_capacity: str | None = Query(default=None),
+    start_at: str | None = Query(default=None),
+    end_at: str | None = Query(default=None),
+    exclude_booking_id: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+) -> RoomAvailabilityResponse:
+    """Check selected room availability/capacity and suggest alternative active rooms."""
+    try:
+        params = AvailabilityQueryParams(
+            room_id=room_id,
+            min_capacity=min_capacity,
+            start_at=start_at,
+            end_at=end_at,
+            exclude_booking_id=exclude_booking_id,
+        )
+    except ValidationError as exc:
+        raise validation_error_from_pydantic(exc) from exc
+    return check_room_availability(
+        db,
+        room_id=params.room_id,
+        min_capacity=params.min_capacity,
+        start_at=params.start_at,
+        end_at=params.end_at,
+        exclude_booking_id=params.exclude_booking_id,
+    )

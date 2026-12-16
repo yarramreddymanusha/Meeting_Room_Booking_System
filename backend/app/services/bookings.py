@@ -13,6 +13,7 @@ from app.core.errors import (
 )
 from app.models import Booking, Room
 from app.schemas.booking import BookingCreate, BookingResponse, BookingUpdate
+from app.services.rooms import find_alternative_rooms
 
 
 def _pgcode(exc: IntegrityError) -> str | None:
@@ -42,9 +43,11 @@ def _to_booking_response(booking: Booking, room: Room) -> BookingResponse:
 
 def _validate_booking_rules(
     *,
+    db: Session,
     payload: BookingCreate,
     room: Room,
     clock: Clock,
+    exclude_booking_id: int | None = None,
 ) -> tuple[datetime, datetime]:
     """Enforce capacity, chronological ordering, IST same-day, and minute boundary rules."""
     start_at = to_ist(payload.start_at)
@@ -62,21 +65,54 @@ def _validate_booking_rules(
         fields["start_at"] = "Start time cannot be in the past."
 
     if fields:
+        alternative_rooms = None
+        if "attendees" in fields:
+            valid_window = "start_at" not in fields and "end_at" not in fields
+            alternative_rooms = find_alternative_rooms(
+                db,
+                min_capacity=payload.attendees,
+                start_at=start_at if valid_window else None,
+                end_at=end_at if valid_window else None,
+                exclude_room_id=room.id,
+                exclude_booking_id=exclude_booking_id,
+            )
         raise ValidationDomainError(
             "Please correct the highlighted fields.",
             fields=fields,
+            alternative_rooms=alternative_rooms,
         )
 
     return start_at, end_at
 
 
-def _get_active_room(db: Session, room_id: int) -> Room:
-    """Load an active room or raise NotFoundDomainError."""
+def _get_active_room(
+    db: Session,
+    room_id: int,
+    *,
+    payload: BookingCreate | None = None,
+    exclude_booking_id: int | None = None,
+) -> Room:
+    """Load an active room or raise NotFoundDomainError with alternative room suggestions."""
     room = db.execute(
         select(Room).where(Room.id == room_id, Room.is_active.is_(True))
     ).scalar_one_or_none()
     if room is None:
-        raise NotFoundDomainError("Room not found or inactive.")
+        alternative_rooms = None
+        if payload is not None:
+            start_at = to_ist(payload.start_at)
+            end_at = to_ist(payload.end_at)
+            valid_window = end_at > start_at and start_at.date() == end_at.date()
+            alternative_rooms = find_alternative_rooms(
+                db,
+                min_capacity=payload.attendees,
+                start_at=start_at if valid_window else None,
+                end_at=end_at if valid_window else None,
+                exclude_booking_id=exclude_booking_id,
+            )
+        raise NotFoundDomainError(
+            "Room not found or inactive.",
+            alternative_rooms=alternative_rooms,
+        )
     return room
 
 
@@ -86,8 +122,13 @@ def create_booking(
     clock: Clock,
 ) -> BookingResponse:
     """Create a new active booking, relying on PostgreSQL no_room_overlap for conflict safety."""
-    room = _get_active_room(db, payload.room_id)
-    start_at, end_at = _validate_booking_rules(payload=payload, room=room, clock=clock)
+    room = _get_active_room(db, payload.room_id, payload=payload)
+    start_at, end_at = _validate_booking_rules(
+        db=db,
+        payload=payload,
+        room=room,
+        clock=clock,
+    )
 
     booking = Booking(
         room_id=room.id,
@@ -104,8 +145,16 @@ def create_booking(
     except IntegrityError as exc:
         db.rollback()
         if _pgcode(exc) == "23P01":
+            alternatives = find_alternative_rooms(
+                db,
+                min_capacity=payload.attendees,
+                start_at=start_at,
+                end_at=end_at,
+                exclude_room_id=room.id,
+            )
             raise BookingConflictError(
-                "Room is already booked for the selected time slot."
+                "Room is already booked for the selected time slot.",
+                alternative_rooms=alternatives,
             ) from exc
         raise
 
@@ -179,8 +228,19 @@ def update_booking(
             "Only upcoming active bookings can be edited."
         )
 
-    room = _get_active_room(db, payload.room_id)
-    start_at, end_at = _validate_booking_rules(payload=payload, room=room, clock=clock)
+    room = _get_active_room(
+        db,
+        payload.room_id,
+        payload=payload,
+        exclude_booking_id=booking.id,
+    )
+    start_at, end_at = _validate_booking_rules(
+        db=db,
+        payload=payload,
+        room=room,
+        clock=clock,
+        exclude_booking_id=booking.id,
+    )
 
     booking.room_id = room.id
     booking.employee_name = payload.employee_name
@@ -195,8 +255,17 @@ def update_booking(
     except IntegrityError as exc:
         db.rollback()
         if _pgcode(exc) == "23P01":
+            alternatives = find_alternative_rooms(
+                db,
+                min_capacity=payload.attendees,
+                start_at=start_at,
+                end_at=end_at,
+                exclude_room_id=room.id,
+                exclude_booking_id=booking.id,
+            )
             raise BookingConflictError(
-                "Room is already booked for the selected time slot."
+                "Room is already booked for the selected time slot.",
+                alternative_rooms=alternatives,
             ) from exc
         raise
 
