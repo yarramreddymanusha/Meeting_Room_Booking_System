@@ -7,6 +7,7 @@ export class ApiError extends Error {
     message = 'Request failed.',
     fields = {},
     alternativeRooms = [],
+    unavailableAttendees = [],
     isNetworkError = false,
   }) {
     super(message);
@@ -15,6 +16,9 @@ export class ApiError extends Error {
     this.code = code;
     this.fields = fields && typeof fields === 'object' ? fields : {};
     this.alternativeRooms = Array.isArray(alternativeRooms) ? alternativeRooms : [];
+    this.unavailableAttendees = Array.isArray(unavailableAttendees)
+      ? unavailableAttendees
+      : [];
     this.isNetworkError = isNetworkError;
   }
 }
@@ -26,7 +30,13 @@ function buildUrl(path, params) {
 
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
-    if (value !== undefined && value !== null && value !== '') {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item !== undefined && item !== null && item !== '') {
+          search.append(key, String(item));
+        }
+      }
+    } else if (value !== undefined && value !== null && value !== '') {
       search.set(key, String(value));
     }
   }
@@ -84,6 +94,7 @@ export async function apiRequest(path, options = {}) {
         message: parsed.error.message || `Request failed with status ${response.status}.`,
         fields: parsed.error.fields || {},
         alternativeRooms: parsed.error.alternative_rooms || [],
+        unavailableAttendees: parsed.error.unavailable_attendees || [],
         isNetworkError: false,
       });
     }

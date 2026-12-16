@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import RequestLoggingMiddleware, configure_logging
-from app.routers import bookings, dashboard, health, rooms
+from app.routers import bookings, dashboard, employees, health, rooms
 
 
 def create_app() -> FastAPI:
@@ -29,6 +29,7 @@ def create_app() -> FastAPI:
 
     application.include_router(health.router, prefix="/api")
     application.include_router(rooms.router, prefix="/api")
+    application.include_router(employees.router, prefix="/api")
     application.include_router(bookings.router, prefix="/api")
     application.include_router(dashboard.router, prefix="/api")
 

@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.schemas.common import ErrorDetail, ErrorEnvelope
-from app.schemas.room import RoomResponse
+from app.schemas.room import AttendeeConflictDetail, RoomResponse
 
 logger = logging.getLogger("app.errors")
 
@@ -36,11 +36,13 @@ class AppError(Exception):
         code: str | None = None,
         status_code: int | None = None,
         alternative_rooms: list[RoomResponse] | None = None,
+        unavailable_attendees: list[AttendeeConflictDetail] | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
         self.fields: dict[str, str] = dict(fields) if fields else {}
         self.alternative_rooms: list[RoomResponse] | None = alternative_rooms
+        self.unavailable_attendees: list[AttendeeConflictDetail] | None = unavailable_attendees
         if code is not None:
             self.code = code
         if status_code is not None:
@@ -68,6 +70,13 @@ class BookingConflictError(AppError):
     code = "BOOKING_CONFLICT"
 
 
+class AttendeeConflictError(AppError):
+    """Attendee schedule overlap conflict (HTTP 409 ATTENDEE_CONFLICT)."""
+
+    status_code = 409
+    code = "ATTENDEE_CONFLICT"
+
+
 class InvalidBookingStateError(AppError):
     """Illegal booking lifecycle state transition (HTTP 409 INVALID_BOOKING_STATE)."""
 
@@ -88,6 +97,7 @@ def _error_response(
     message: str,
     fields: dict[str, str] | None = None,
     alternative_rooms: list[RoomResponse] | None = None,
+    unavailable_attendees: list[AttendeeConflictDetail] | None = None,
 ) -> JSONResponse:
     envelope = ErrorEnvelope(
         error=ErrorDetail(
@@ -95,11 +105,12 @@ def _error_response(
             message=message,
             fields=fields or {},
             alternative_rooms=alternative_rooms,
+            unavailable_attendees=unavailable_attendees,
         )
     )
     return JSONResponse(
         status_code=status_code,
-        content=envelope.model_dump(exclude_none=True),
+        content=envelope.model_dump(mode="json", exclude_none=True),
     )
 
 
@@ -144,6 +155,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             message=exc.message,
             fields=exc.fields,
             alternative_rooms=exc.alternative_rooms,
+            unavailable_attendees=exc.unavailable_attendees,
         )
 
     @app.exception_handler(RequestValidationError)

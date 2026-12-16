@@ -14,7 +14,7 @@ from sqlalchemy.pool import QueuePool
 from app.core.clock import IST, floor_to_minute, get_clock, to_ist
 from app.core.database import get_db
 from app.main import app
-from app.models import Booking, Room
+from app.models import Booking, BookingAttendee, Employee, Room
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
@@ -78,7 +78,9 @@ def test_engine() -> Generator[Engine, None, None]:
 def session_factory(test_engine: Engine) -> sessionmaker[Session]:
     """Truncate tables before each test and return an independent Session factory."""
     with test_engine.begin() as conn:
-        conn.execute(text("TRUNCATE TABLE bookings, rooms RESTART IDENTITY CASCADE"))
+        conn.execute(
+            text("TRUNCATE TABLE booking_attendees, bookings, employees, rooms RESTART IDENTITY CASCADE")
+        )
     return sessionmaker(
         bind=test_engine,
         autocommit=False,
@@ -150,6 +152,25 @@ def create_room(
     return room
 
 
+def create_employee(
+    db: Session,
+    *,
+    name: str = "Asha Rao",
+    department: str = "Engineering",
+    is_active: bool = True,
+) -> Employee:
+    """Insert and commit an Employee row for test setup."""
+    employee = Employee(
+        name=name,
+        department=department,
+        is_active=is_active,
+    )
+    db.add(employee)
+    db.commit()
+    db.refresh(employee)
+    return employee
+
+
 def create_booking_row(
     db: Session,
     *,
@@ -159,19 +180,36 @@ def create_booking_row(
     employee_name: str = "Asha",
     title: str = "Sprint planning",
     attendees: int = 4,
+    attendee_names: list[str] | None = None,
     status: str = "active",
 ) -> Booking:
-    """Insert and commit a Booking row directly for lifecycle and dashboard tests."""
+    """Insert and commit a Booking row (and optional BookingAttendee rows) directly."""
+    ist_start = to_ist(start_at)
+    ist_end = to_ist(end_at)
     booking = Booking(
         room_id=room_id,
         employee_name=employee_name,
         title=title,
         attendees=attendees,
-        start_at=to_ist(start_at),
-        end_at=to_ist(end_at),
+        start_at=ist_start,
+        end_at=ist_end,
         status=status,
     )
     db.add(booking)
+    db.flush()
+    for raw_name in attendee_names or []:
+        normalized = " ".join(raw_name.split())
+        if normalized:
+            db.add(
+                BookingAttendee(
+                    booking_id=booking.id,
+                    attendee_name=normalized,
+                    attendee_key=normalized.casefold(),
+                    start_at=ist_start,
+                    end_at=ist_end,
+                    status=status,
+                )
+            )
     db.commit()
     db.refresh(booking)
     return booking

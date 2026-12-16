@@ -275,6 +275,9 @@ export default function BookingsPage() {
                   <p className="booking-submeta">
                     Booked by {booking.employee_name} · {booking.attendees}{' '}
                     {booking.attendees === 1 ? 'attendee' : 'attendees'}
+                    {Array.isArray(booking.attendee_names) && booking.attendee_names.length > 0
+                      ? ` (${booking.attendee_names.join(', ')})`
+                      : ''}
                   </p>
                 </div>
 

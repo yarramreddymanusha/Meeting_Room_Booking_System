@@ -60,7 +60,9 @@ def pg_engine(pg_url: str) -> Iterator[Engine]:
 def clean_db(pg_engine: Engine) -> Iterator[Engine]:
     """Truncate rooms and bookings before each test for isolation."""
     with pg_engine.begin() as conn:
-        conn.execute(text("TRUNCATE TABLE bookings, rooms RESTART IDENTITY CASCADE"))
+        conn.execute(
+            text("TRUNCATE TABLE booking_attendees, bookings, employees, rooms RESTART IDENTITY CASCADE")
+        )
     yield pg_engine
 
 

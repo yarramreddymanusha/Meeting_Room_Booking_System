@@ -11,7 +11,21 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.models.employee import Employee  # noqa: E402
 from app.models.room import Room  # noqa: E402
+
+SEED_EMPLOYEES: list[dict[str, object]] = [
+    {"name": "Asha Rao", "department": "Engineering", "is_active": True},
+    {"name": "Vikram Patel", "department": "Engineering", "is_active": True},
+    {"name": "Meera Nair", "department": "Product", "is_active": True},
+    {"name": "Rohan Sharma", "department": "Design", "is_active": True},
+    {"name": "Priya Menon", "department": "Engineering", "is_active": True},
+    {"name": "Kabir Verma", "department": "Platform", "is_active": True},
+    {"name": "Ananya Gupta", "department": "Operations", "is_active": True},
+    {"name": "Devika Iyer", "department": "QA", "is_active": True},
+    {"name": "Siddharth Joshi", "department": "Security", "is_active": True},
+    {"name": "Neha Kulkarni", "department": "People", "is_active": True},
+]
 
 SEED_ROOMS: list[dict[str, object]] = [
     {
@@ -75,10 +89,36 @@ def seed_rooms(database_url: str | None = None) -> int:
         engine.dispose()
 
 
+def seed_employees(database_url: str | None = None) -> int:
+    """Insert default employees idempotently using PostgreSQL ON CONFLICT DO NOTHING."""
+    url = database_url or os.getenv("DATABASE_URL")
+    if not url:
+        raise RuntimeError("DATABASE_URL environment variable must be set.")
+    if url.startswith("sqlite"):
+        raise RuntimeError("SQLite is not supported; PostgreSQL is required.")
+
+    engine = create_engine(url)
+    try:
+        stmt = (
+            pg_insert(Employee)
+            .values(SEED_EMPLOYEES)
+            .on_conflict_do_nothing(index_elements=["name"])
+            .returning(Employee.id)
+        )
+        with engine.begin() as conn:
+            return len(conn.execute(stmt).scalars().all())
+    finally:
+        engine.dispose()
+
+
 def main() -> None:
-    """CLI entrypoint for room seeding."""
-    inserted = seed_rooms()
-    print(f"Seed complete: {inserted} new room(s) inserted.")
+    """CLI entrypoint for room and employee seeding."""
+    rooms_inserted = seed_rooms()
+    employees_inserted = seed_employees()
+    print(
+        f"Seed complete: {rooms_inserted} new room(s), "
+        f"{employees_inserted} new employee(s) inserted."
+    )
 
 
 if __name__ == "__main__":

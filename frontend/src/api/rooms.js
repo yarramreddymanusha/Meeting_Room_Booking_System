@@ -13,6 +13,7 @@ export function fetchRoomAvailability({
   startAt,
   endAt,
   excludeBookingId,
+  attendeeNames,
 } = {}) {
   return apiRequest('/availability', {
     method: 'GET',
@@ -22,6 +23,10 @@ export function fetchRoomAvailability({
       start_at: startAt || undefined,
       end_at: endAt || undefined,
       exclude_booking_id: excludeBookingId || undefined,
+      attendee_names:
+        Array.isArray(attendeeNames) && attendeeNames.length > 0
+          ? attendeeNames
+          : undefined,
     },
   });
 }

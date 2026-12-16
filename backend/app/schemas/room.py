@@ -1,9 +1,9 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 
-from app.core.clock import to_ist
+from app.core.clock import format_ist_isoformat, to_ist
 
 
 def _normalize_optional_int(value: object, field_name: str) -> object:
@@ -17,6 +17,56 @@ def _normalize_optional_int(value: object, field_name: str) -> object:
             return None
         return stripped
     return value
+
+
+def normalize_attendee_names(value: object) -> list[str]:
+    """Validate, trim, and case-insensitively deduplicate attendee display names."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ValueError("attendee_names must be a list of employee names.")
+
+    seen_keys: set[str] = set()
+    normalized: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise ValueError("Each attendee name must be a string.")
+        cleaned = " ".join(item.split())
+        if not cleaned:
+            raise ValueError("Attendee names cannot be empty.")
+        if len(cleaned) > 100:
+            raise ValueError("Attendee name must be 100 characters or fewer.")
+        key = cleaned.casefold()
+        if key not in seen_keys:
+            seen_keys.add(key)
+            normalized.append(cleaned)
+    return normalized
+
+
+class EmployeeResponse(BaseModel):
+    """Public employee representation returned by GET /api/employees."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    department: str
+    is_active: bool
+
+
+class AttendeeConflictDetail(BaseModel):
+    """Details about an attendee who has an overlapping active booking."""
+
+    attendee_name: str
+    conflicting_booking_id: int
+    conflicting_title: str
+    room_name: str
+    start_at: datetime
+    end_at: datetime
+
+    @field_serializer("start_at", "end_at", when_used="json")
+    def serialize_ist_datetimes(self, value: datetime) -> str:
+        return format_ist_isoformat(value)
 
 
 class RoomResponse(BaseModel):
@@ -50,6 +100,7 @@ class AvailabilityQueryParams(BaseModel):
     exclude_booking_id: int | None = Field(default=None, ge=1)
     start_at: datetime | None = None
     end_at: datetime | None = None
+    attendee_names: list[str] = Field(default_factory=list)
 
     @field_validator("room_id", "exclude_booking_id", mode="before")
     @classmethod
@@ -62,6 +113,11 @@ class AvailabilityQueryParams(BaseModel):
     def normalize_min_capacity_default(cls, value: object) -> object:
         normalized = _normalize_optional_int(value, "min_capacity")
         return 1 if normalized is None else normalized
+
+    @field_validator("attendee_names", mode="before")
+    @classmethod
+    def validate_attendee_names(cls, value: object) -> list[str]:
+        return normalize_attendee_names(value)
 
     @field_validator("start_at", "end_at", mode="before")
     @classmethod
@@ -97,7 +153,7 @@ class AvailabilityQueryParams(BaseModel):
 
 
 class RoomAvailabilityResponse(BaseModel):
-    """Availability status of a selected room and suggested alternative rooms."""
+    """Availability status of a selected room, attendees, and suggested alternative rooms."""
 
     selected_room_id: int | None = None
     selected_room_active: bool | None = None
@@ -107,5 +163,8 @@ class RoomAvailabilityResponse(BaseModel):
         "inactive_or_missing",
         "capacity_exceeded",
         "time_conflict",
+        "attendee_conflict",
     ] | None = None
+    attendees_available: bool = True
+    unavailable_attendees: list[AttendeeConflictDetail] = Field(default_factory=list)
     alternatives: list[RoomResponse]

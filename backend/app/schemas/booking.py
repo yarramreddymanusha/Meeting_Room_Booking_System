@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_serializer, 
 
 from app.core.clock import to_ist
 from app.schemas.common import format_ist_isoformat
+from app.schemas.room import normalize_attendee_names
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -18,8 +19,14 @@ class BookingCreate(BaseModel):
     employee_name: str = Field(..., min_length=1, max_length=100)
     title: str = Field(..., min_length=1, max_length=200)
     attendees: StrictInt = Field(..., ge=1)
+    attendee_names: list[str] = Field(default_factory=list)
     start_at: datetime
     end_at: datetime
+
+    @field_validator("attendee_names", mode="before")
+    @classmethod
+    def validate_attendee_names(cls, value: object) -> list[str]:
+        return normalize_attendee_names(value)
 
     @field_validator("employee_name", "title", mode="before")
     @classmethod
@@ -63,6 +70,7 @@ class BookingResponse(BaseModel):
     employee_name: str
     title: str
     attendees: int
+    attendee_names: list[str] = Field(default_factory=list)
     start_at: datetime
     end_at: datetime
     status: Literal["active", "cancelled"]

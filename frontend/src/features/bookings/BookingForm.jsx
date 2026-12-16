@@ -1,8 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
+import { fetchEmployees } from '../../api/employees';
 import { fetchRoomAvailability } from '../../api/rooms';
-import { toIstIsoString } from '../../utils/datetime';
+import ConflictDialog from '../../components/ConflictDialog';
+import MeetingScheduler from '../../components/MeetingScheduler';
+import { formatIstTimeRange, toIstIsoString } from '../../utils/datetime';
+
+function normalizeAttendeeName(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
 
 export default function BookingForm({
   mode = 'create',
@@ -25,14 +34,36 @@ export default function BookingForm({
     end_time: initialValues?.end_time ?? '',
     attendees: initialValues?.attendees ?? '',
   });
+  const [selectedAttendees, setSelectedAttendees] = useState(
+    Array.isArray(initialValues?.attendee_names) ? initialValues.attendee_names : [],
+  );
+  const [customAttendeeInput, setCustomAttendeeInput] = useState('');
+  const [attendeeInputError, setAttendeeInputError] = useState('');
   const [clientErrors, setClientErrors] = useState({});
   const [hiddenServerFields, setHiddenServerFields] = useState({});
   const [isBannerDismissed, setIsBannerDismissed] = useState(false);
+  const [clientConflictPopup, setClientConflictPopup] = useState(null);
+  const [isServerPopupDismissed, setIsServerPopupDismissed] = useState(false);
+  const [cachedAttendeeConflicts, setCachedAttendeeConflicts] = useState({
+    key: '',
+    items: [],
+  });
   const submitLockRef = useRef(false);
+
+  const employeesQuery = useQuery({
+    queryKey: ['employees'],
+    queryFn: fetchEmployees,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const directoryEmployees = Array.isArray(employeesQuery.data)
+    ? employeesQuery.data
+    : [];
 
   useEffect(() => {
     setHiddenServerFields({});
     setIsBannerDismissed(false);
+    setIsServerPopupDismissed(false);
   }, [submitError]);
 
   useEffect(() => {
@@ -40,6 +71,48 @@ export default function BookingForm({
       submitLockRef.current = false;
     }
   }, [isPending, submitError]);
+
+  let serverConflictPopup = null;
+  if (submitError && !isServerPopupDismissed) {
+    const unavailable = Array.isArray(submitError.unavailableAttendees)
+      ? submitError.unavailableAttendees
+      : [];
+    const alternatives = Array.isArray(submitError.alternativeRooms)
+      ? submitError.alternativeRooms
+      : [];
+
+    if (submitError.code === 'ATTENDEE_CONFLICT' || unavailable.length > 0) {
+      serverConflictPopup = {
+        title: 'Attendee schedule conflict',
+        message:
+          submitError.message ||
+          'One or more selected attendees are unavailable for the selected time slot.',
+        unavailableAttendees: unavailable,
+        recommendedRooms: alternatives,
+      };
+    } else if (submitError.code === 'BOOKING_CONFLICT') {
+      serverConflictPopup = {
+        title: 'Room already booked',
+        message:
+          submitError.message ||
+          'Room is already booked for the selected time slot.',
+        unavailableAttendees: [],
+        recommendedRooms: alternatives,
+      };
+    } else if (submitError.status === 422 && alternatives.length > 0) {
+      serverConflictPopup = {
+        title: 'Insufficient room capacity',
+        message:
+          submitError.fields?.attendees ||
+          submitError.message ||
+          'Selected room cannot accommodate all attendees.',
+        unavailableAttendees: [],
+        recommendedRooms: alternatives,
+      };
+    }
+  }
+
+  const activeConflictPopup = clientConflictPopup || serverConflictPopup;
 
   const selectedRoom = rooms.find(
     (room) => String(room.id) === String(values.room_id),
@@ -49,8 +122,14 @@ export default function BookingForm({
   const attendeesCount = /^[1-9]\d*$/.test(trimmedAttendeesValue)
     ? Number(trimmedAttendeesValue)
     : null;
+  const effectiveAttendeesCount = Math.max(
+    attendeesCount ?? 0,
+    selectedAttendees.length,
+  );
   const isCapacityExceeded = Boolean(
-    selectedRoom && attendeesCount !== null && attendeesCount > selectedRoom.capacity,
+    selectedRoom &&
+      ((attendeesCount !== null && attendeesCount > selectedRoom.capacity) ||
+        selectedAttendees.length > selectedRoom.capacity),
   );
 
   const trimmedDateValue = values.date.trim();
@@ -80,33 +159,65 @@ export default function BookingForm({
     queryKey: [
       'availability',
       values.room_id || null,
-      attendeesCount || 1,
+      effectiveAttendeesCount || 1,
       isValidFutureWindow ? windowStartIso : null,
       isValidFutureWindow ? windowEndIso : null,
       bookingId || null,
+      selectedAttendees,
     ],
     queryFn: () =>
       fetchRoomAvailability({
         roomId: values.room_id,
-        minCapacity: attendeesCount || 1,
+        minCapacity: effectiveAttendeesCount || 1,
         startAt: windowStartIso,
         endAt: windowEndIso,
         excludeBookingId: bookingId || undefined,
+        attendeeNames: selectedAttendees,
       }),
-    enabled: Boolean(selectedRoom && isValidFutureWindow),
+    enabled: Boolean(
+      isValidFutureWindow && (selectedRoom || selectedAttendees.length > 0),
+    ),
     staleTime: 10_000,
     retry: false,
   });
+
+  const attendeeWindowKey =
+    isValidFutureWindow && selectedAttendees.length > 0
+      ? `${windowStartIso}|${windowEndIso}|${bookingId || ''}|${selectedAttendees.join('\u0000')}`
+      : '';
 
   const rawAvailability = availabilityQuery.data;
   const availability =
     rawAvailability &&
     typeof rawAvailability === 'object' &&
     !Array.isArray(rawAvailability) &&
-    typeof rawAvailability.selected_room_available === 'boolean' &&
+    (typeof rawAvailability.selected_room_available === 'boolean' ||
+      rawAvailability.selected_room_available === null) &&
     Array.isArray(rawAvailability.alternatives)
       ? rawAvailability
       : null;
+
+  useEffect(() => {
+    if (!attendeeWindowKey || !availability) return;
+    setCachedAttendeeConflicts({
+      key: attendeeWindowKey,
+      items: Array.isArray(availability.unavailable_attendees)
+        ? availability.unavailable_attendees
+        : [],
+    });
+  }, [attendeeWindowKey, availability]);
+
+  const liveUnavailableAttendees =
+    availability && Array.isArray(availability.unavailable_attendees)
+      ? availability.unavailable_attendees
+      : attendeeWindowKey && cachedAttendeeConflicts.key === attendeeWindowKey
+        ? cachedAttendeeConflicts.items
+        : [];
+  const unavailableKeySet = new Set(
+    liveUnavailableAttendees.map((item) =>
+      normalizeAttendeeName(item.attendee_name).toLowerCase(),
+    ),
+  );
 
   const serverFields =
     submitError?.fields && typeof submitError.fields === 'object'
@@ -139,6 +250,8 @@ export default function BookingForm({
       fieldName === 'attendees'
     ) {
       setIsBannerDismissed(true);
+      setClientConflictPopup(null);
+      setIsServerPopupDismissed(true);
     }
 
     setClientErrors((prev) => {
@@ -167,13 +280,109 @@ export default function BookingForm({
     });
   };
 
+  const updateSelectedAttendees = (nextList) => {
+    const prevCount = selectedAttendees.length;
+    setSelectedAttendees(nextList);
+    setClientConflictPopup(null);
+    setIsServerPopupDismissed(true);
+    setIsBannerDismissed(true);
+
+    setValues((prev) => {
+      const prevNumeric = /^[1-9]\d*$/.test(String(prev.attendees).trim())
+        ? Number(String(prev.attendees).trim())
+        : 0;
+      let nextAttendeesField = prev.attendees;
+      if (nextList.length > 0) {
+        if (
+          String(prev.attendees).trim() === '' ||
+          prevNumeric === prevCount ||
+          prevNumeric < nextList.length
+        ) {
+          nextAttendeesField = String(nextList.length);
+        }
+      } else if (prevCount > 0 && prevNumeric === prevCount) {
+        nextAttendeesField = '';
+      }
+      return {
+        ...prev,
+        attendees: nextAttendeesField,
+      };
+    });
+
+    setClientErrors((prev) => {
+      const next = { ...prev };
+      delete next.attendees;
+      return next;
+    });
+  };
+
+  const toggleAttendee = (rawName) => {
+    const normalized = normalizeAttendeeName(rawName);
+    if (!normalized) return;
+    const targetKey = normalized.toLowerCase();
+    const exists = selectedAttendees.some(
+      (item) => normalizeAttendeeName(item).toLowerCase() === targetKey,
+    );
+    if (exists) {
+      updateSelectedAttendees(
+        selectedAttendees.filter(
+          (item) => normalizeAttendeeName(item).toLowerCase() !== targetKey,
+        ),
+      );
+    } else {
+      updateSelectedAttendees([...selectedAttendees, normalized]);
+    }
+  };
+
+  const handleAddCustomAttendee = () => {
+    const normalized = normalizeAttendeeName(customAttendeeInput);
+    if (!normalized) {
+      setAttendeeInputError('Enter an attendee name to add.');
+      return;
+    }
+    if (normalized.length > 100) {
+      setAttendeeInputError('Attendee name must be 100 characters or fewer.');
+      return;
+    }
+    setAttendeeInputError('');
+    const targetKey = normalized.toLowerCase();
+    const alreadySelected = selectedAttendees.some(
+      (item) => normalizeAttendeeName(item).toLowerCase() === targetKey,
+    );
+    if (!alreadySelected) {
+      updateSelectedAttendees([...selectedAttendees, normalized]);
+    }
+    setCustomAttendeeInput('');
+  };
+
   const handleSelectSuggestedRoom = (altRoom) => {
     handleChange('room_id', String(altRoom.id));
     setIsBannerDismissed(true);
+    setClientConflictPopup(null);
+    setIsServerPopupDismissed(true);
   };
 
-  const validateAndBuildPayload = () => {
+  const getRankedAlternativeRooms = (targetRoomId, requiredCount) => {
+    if (isValidFutureWindow && availability) {
+      return availability.alternatives.filter(
+        (r) => String(r.id) !== String(targetRoomId),
+      );
+    }
+    return rooms
+      .filter(
+        (room) =>
+          String(room.id) !== String(targetRoomId) &&
+          room.capacity >= (requiredCount || 1),
+      )
+      .sort((a, b) => a.capacity - b.capacity || a.name.localeCompare(b.name));
+  };
+
+  const validateAndBuildPayload = (overrideRoomId = null) => {
     const errors = {};
+    const activeRoomId = overrideRoomId ?? values.room_id;
+    const targetRoom = rooms.find(
+      (room) => String(room.id) === String(activeRoomId),
+    );
 
     const trimmedEmployeeName = values.employee_name.trim();
     if (!trimmedEmployeeName) {
@@ -189,7 +398,7 @@ export default function BookingForm({
       errors.title = 'Meeting title must be 200 characters or fewer.';
     }
 
-    if (!values.room_id || !selectedRoom) {
+    if (!activeRoomId || !targetRoom) {
       errors.room_id = 'Please select an active room.';
     }
 
@@ -226,53 +435,148 @@ export default function BookingForm({
       }
     }
 
+    let parsedAttendees = null;
+    let capacityFailure = false;
     const trimmedAttendees = String(values.attendees).trim();
     if (!trimmedAttendees) {
-      errors.attendees = 'Number of attendees is required.';
+      if (selectedAttendees.length > 0) {
+        parsedAttendees = selectedAttendees.length;
+      } else {
+        errors.attendees = 'Number of attendees is required.';
+      }
     } else if (!/^-?\d+$/.test(trimmedAttendees)) {
       errors.attendees = 'Attendees must be a whole number.';
     } else {
-      const attendeesCount = Number(trimmedAttendees);
-      if (attendeesCount < 1) {
+      const numericCount = Number(trimmedAttendees);
+      if (numericCount < 1) {
         errors.attendees = 'Attendees must be at least 1.';
-      } else if (selectedRoom && attendeesCount > selectedRoom.capacity) {
-        errors.attendees = `Attendees cannot exceed room capacity (${selectedRoom.capacity}).`;
+      } else if (
+        selectedAttendees.length > 0 &&
+        numericCount < selectedAttendees.length
+      ) {
+        errors.attendees = `Attendees count (${numericCount}) cannot be less than selected attendees (${selectedAttendees.length}).`;
+      } else {
+        parsedAttendees = numericCount;
       }
+    }
+
+    if (
+      parsedAttendees !== null &&
+      targetRoom &&
+      parsedAttendees > targetRoom.capacity
+    ) {
+      errors.attendees = `Attendees cannot exceed room capacity (${targetRoom.capacity}).`;
+      capacityFailure = true;
     }
 
     if (Object.keys(errors).length > 0) {
       setClientErrors(errors);
-      return null;
+      if (capacityFailure && targetRoom && parsedAttendees !== null) {
+        return {
+          payload: null,
+          conflictModal: {
+            title: 'Insufficient room capacity',
+            message: `${targetRoom.name} seats ${targetRoom.capacity}, which cannot accommodate ${parsedAttendees} attendees.`,
+            unavailableAttendees: liveUnavailableAttendees,
+            recommendedRooms: getRankedAlternativeRooms(
+              targetRoom.id,
+              parsedAttendees,
+            ),
+          },
+        };
+      }
+      return { payload: null, conflictModal: null };
     }
 
     setClientErrors({});
-    return {
-      room_id: Number(values.room_id),
+    const payload = {
+      room_id: Number(activeRoomId),
       employee_name: trimmedEmployeeName,
       title: trimmedTitle,
-      attendees: Number(trimmedAttendees),
+      attendees: parsedAttendees,
       start_at: startIso,
       end_at: endIso,
     };
+    if (selectedAttendees.length > 0) {
+      payload.attendee_names = selectedAttendees;
+    }
+    return { payload, conflictModal: null };
+  };
+
+  const submitWithPrechecks = (overrideRoomId = null) => {
+    const { payload, conflictModal } = validateAndBuildPayload(overrideRoomId);
+    if (!payload) {
+      if (conflictModal) {
+        setClientConflictPopup(conflictModal);
+      }
+      return;
+    }
+
+    const activeRoomId = overrideRoomId ?? values.room_id;
+    const targetRoom = rooms.find(
+      (room) => String(room.id) === String(activeRoomId),
+    );
+    const sameRoomAsLive = String(activeRoomId) === String(values.room_id);
+
+    if (liveUnavailableAttendees.length > 0) {
+      const names = liveUnavailableAttendees
+        .map((item) => item.attendee_name)
+        .join(', ');
+      setClientConflictPopup({
+        title: 'Attendee schedule conflict',
+        message: `Selected attendee(s) unavailable for this time slot: ${names}.`,
+        unavailableAttendees: liveUnavailableAttendees,
+        recommendedRooms:
+          sameRoomAsLive && availability?.unavailability_reason === 'time_conflict'
+            ? availability.alternatives
+            : [],
+      });
+      return;
+    }
+
+    if (
+      sameRoomAsLive &&
+      availability?.selected_room_available === false &&
+      availability?.unavailability_reason === 'time_conflict'
+    ) {
+      setClientConflictPopup({
+        title: 'Room already booked',
+        message: `${targetRoom?.name || 'Selected room'} is already booked for ${trimmedStartValue} – ${trimmedEndValue} IST.`,
+        unavailableAttendees: [],
+        recommendedRooms: availability.alternatives,
+      });
+      return;
+    }
+
+    setIsBannerDismissed(false);
+    setClientConflictPopup(null);
+    setIsServerPopupDismissed(false);
+    submitLockRef.current = true;
+    onSubmit(payload);
   };
 
   const handleSubmit = (event) => {
     event.preventDefault();
     if (isPending || isSubmitDisabled || submitLockRef.current) return;
+    submitWithPrechecks();
+  };
 
-    const payload = validateAndBuildPayload();
-    if (!payload) return;
-
-    setIsBannerDismissed(false);
-    submitLockRef.current = true;
-    onSubmit(payload);
+  const handleSelectAndRetry = (altRoom) => {
+    const nextRoomId = String(altRoom.id);
+    handleChange('room_id', nextRoomId);
+    setClientConflictPopup(null);
+    setIsServerPopupDismissed(true);
+    if (liveUnavailableAttendees.length > 0) {
+      return;
+    }
+    submitWithPrechecks(nextRoomId);
   };
 
   const resolvedSubmitLabel =
     submitLabel || (mode === 'edit' ? 'Save changes' : 'Create booking');
 
   let bannerMessage = '';
-  if (submitError && !isBannerDismissed) {
+  if (submitError && !isBannerDismissed && !activeConflictPopup) {
     if (submitError.isNetworkError) {
       bannerMessage =
         'Connection lost while submitting. The booking status is unknown — please check Bookings before submitting again.';
@@ -284,7 +588,7 @@ export default function BookingForm({
   }
 
   let suggestionPanel = null;
-  if (isCapacityExceeded && selectedRoom && attendeesCount !== null) {
+  if (isCapacityExceeded && selectedRoom && effectiveAttendeesCount > 0) {
     const serverCapacityAlternatives =
       !isBannerDismissed &&
       submitError?.status === 422 &&
@@ -297,28 +601,27 @@ export default function BookingForm({
       isValidFutureWindow && availability
         ? availability.alternatives
         : serverCapacityAlternatives ??
-          rooms.filter(
-            (room) => room.id !== selectedRoom.id && room.capacity >= attendeesCount,
-          );
+          getRankedAlternativeRooms(selectedRoom.id, effectiveAttendeesCount);
 
     const hasLargerRooms = rooms.some(
-      (room) => room.id !== selectedRoom.id && room.capacity >= attendeesCount,
+      (room) =>
+        room.id !== selectedRoom.id && room.capacity >= effectiveAttendeesCount,
     );
 
-    let description = `Other rooms that fit ${attendeesCount} attendees:`;
+    let description = `Other rooms that fit ${effectiveAttendeesCount} attendees:`;
     if (candidateRooms.length > 0) {
       description =
         isValidFutureWindow && availability
-          ? `Available rooms that fit ${attendeesCount} attendees for ${trimmedStartValue} – ${trimmedEndValue} IST:`
-          : `Other rooms that fit ${attendeesCount} attendees:`;
+          ? `Available rooms that fit ${effectiveAttendeesCount} attendees for ${trimmedStartValue} – ${trimmedEndValue} IST:`
+          : `Other rooms that fit ${effectiveAttendeesCount} attendees:`;
     } else if (isValidFutureWindow && availability && hasLargerRooms) {
       description = `Larger rooms exist, but none are available for ${trimmedStartValue} – ${trimmedEndValue} IST. Try another date or time.`;
     } else {
-      description = `No active rooms accommodate ${attendeesCount} attendees.`;
+      description = `No active rooms accommodate ${effectiveAttendeesCount} attendees.`;
     }
 
     suggestionPanel = {
-      title: `${attendeesCount} attendees exceed ${selectedRoom.name}'s capacity (${selectedRoom.capacity} seats).`,
+      title: `${effectiveAttendeesCount} attendees exceed ${selectedRoom.name}'s capacity (${selectedRoom.capacity} seats).`,
       description,
       rooms: candidateRooms,
     };
@@ -339,8 +642,12 @@ export default function BookingForm({
             ? submitError.alternativeRooms
             : [];
 
-      const capacitySuffix = attendeesCount ? ` (${attendeesCount}+ seats)` : '';
-      const fittingSuffix = attendeesCount ? ` fitting ${attendeesCount} attendees` : '';
+      const capacitySuffix = effectiveAttendeesCount
+        ? ` (${effectiveAttendeesCount}+ seats)`
+        : '';
+      const fittingSuffix = effectiveAttendeesCount
+        ? ` fitting ${effectiveAttendeesCount} attendees`
+        : '';
       const title = isValidFutureWindow
         ? `${selectedRoom.name} is unavailable for ${trimmedStartValue} – ${trimmedEndValue} IST.`
         : `${selectedRoom.name} is already booked for the selected time slot.`;
@@ -362,6 +669,13 @@ export default function BookingForm({
       rooms,
     };
   }
+
+  const knownNameKeys = new Set(
+    directoryEmployees.map((emp) => normalizeAttendeeName(emp.name).toLowerCase()),
+  );
+  const customSelectedNames = selectedAttendees.filter(
+    (name) => !knownNameKeys.has(normalizeAttendeeName(name).toLowerCase()),
+  );
 
   return (
     <div className="card booking-form-card">
@@ -419,7 +733,9 @@ export default function BookingForm({
                 value={values.title}
                 onChange={(event) => handleChange('title', event.target.value)}
                 aria-invalid={fieldErrors.title ? 'true' : 'false'}
-                aria-describedby={fieldErrors.title ? 'title-error' : undefined}
+                aria-describedby={
+                  fieldErrors.title ? 'title-error' : undefined
+                }
               />
               {fieldErrors.title ? (
                 <span id="title-error" className="field-error" role="alert">
@@ -498,71 +814,137 @@ export default function BookingForm({
             </div>
           </div>
 
-          <div className="form-grid-3">
-            <div className="field-group">
-              <label htmlFor="date" className="field-label">
-                Date (IST)
-              </label>
-              <input
-                id="date"
-                name="date"
-                type="date"
-                className="field-input"
-                value={values.date}
-                onChange={(event) => handleChange('date', event.target.value)}
-                aria-invalid={fieldErrors.date ? 'true' : 'false'}
-                aria-describedby={fieldErrors.date ? 'date-error' : undefined}
-              />
-              {fieldErrors.date ? (
-                <span id="date-error" className="field-error" role="alert">
-                  {fieldErrors.date}
-                </span>
-              ) : null}
+          <div className="attendee-picker-section" role="group" aria-label="Select attendees">
+            <div className="attendee-picker-header">
+              <span className="field-label">Select attendees (optional)</span>
+              <span className="field-hint">
+                {selectedAttendees.length > 0
+                  ? `${selectedAttendees.length} selected`
+                  : 'Check team members to verify their schedule availability'}
+              </span>
             </div>
 
-            <div className="field-group">
-              <label htmlFor="start_time" className="field-label">
-                Start time (IST)
-              </label>
-              <input
-                id="start_time"
-                name="start_time"
-                type="time"
-                className="field-input"
-                value={values.start_time}
-                onChange={(event) => handleChange('start_time', event.target.value)}
-                aria-invalid={fieldErrors.start_at ? 'true' : 'false'}
-                aria-describedby={fieldErrors.start_at ? 'start_at-error' : undefined}
-              />
-              {fieldErrors.start_at ? (
-                <span id="start_at-error" className="field-error" role="alert">
-                  {fieldErrors.start_at}
-                </span>
-              ) : null}
-            </div>
+            {directoryEmployees.length > 0 ? (
+              <div className="attendee-chip-grid">
+                {directoryEmployees.map((emp) => {
+                  const empKey = normalizeAttendeeName(emp.name).toLowerCase();
+                  const isSelected = selectedAttendees.some(
+                    (name) => normalizeAttendeeName(name).toLowerCase() === empKey,
+                  );
+                  const isBusy = isSelected && unavailableKeySet.has(empKey);
+                  return (
+                    <button
+                      key={emp.id}
+                      type="button"
+                      className={`attendee-chip ${isSelected ? 'is-selected' : ''} ${
+                        isBusy ? 'is-conflict' : ''
+                      }`}
+                      aria-pressed={isSelected}
+                      onClick={() => toggleAttendee(emp.name)}
+                    >
+                      <span>{emp.name}</span>
+                      {emp.department ? (
+                        <span className="attendee-chip-dept">{emp.department}</span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
 
-            <div className="field-group">
-              <label htmlFor="end_time" className="field-label">
-                End time (IST)
-              </label>
+            {customSelectedNames.length > 0 ? (
+              <div className="attendee-chip-grid">
+                {customSelectedNames.map((name) => {
+                  const key = normalizeAttendeeName(name).toLowerCase();
+                  const isBusy = unavailableKeySet.has(key);
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`attendee-chip is-selected ${
+                        isBusy ? 'is-conflict' : ''
+                      }`}
+                      aria-pressed="true"
+                      onClick={() => toggleAttendee(name)}
+                    >
+                      <span>{name}</span>
+                      <span className="attendee-chip-dept">Remove ×</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+
+            <div className="attendee-add-row">
               <input
-                id="end_time"
-                name="end_time"
-                type="time"
-                className="field-input"
-                value={values.end_time}
-                onChange={(event) => handleChange('end_time', event.target.value)}
-                aria-invalid={fieldErrors.end_at ? 'true' : 'false'}
-                aria-describedby={fieldErrors.end_at ? 'end_at-error' : undefined}
+                id="add-attendee-input"
+                type="text"
+                maxLength={100}
+                className="field-input attendee-add-input"
+                placeholder="Add attendee name"
+                aria-label="Add attendee name"
+                value={customAttendeeInput}
+                onChange={(event) => {
+                  setCustomAttendeeInput(event.target.value);
+                  if (attendeeInputError) setAttendeeInputError('');
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    handleAddCustomAttendee();
+                  }
+                }}
               />
-              {fieldErrors.end_at ? (
-                <span id="end_at-error" className="field-error" role="alert">
-                  {fieldErrors.end_at}
-                </span>
-              ) : null}
+              <button
+                type="button"
+                className="btn btn-utility"
+                onClick={handleAddCustomAttendee}
+              >
+                Add attendee
+              </button>
+            </div>
+            {attendeeInputError ? (
+              <span className="field-error" role="alert">
+                {attendeeInputError}
+              </span>
+            ) : null}
+          </div>
+
+          <MeetingScheduler
+            date={values.date}
+            startTime={values.start_time}
+            endTime={values.end_time}
+            onDateChange={(nextDate) => handleChange('date', nextDate)}
+            onStartTimeChange={(nextStart) => handleChange('start_time', nextStart)}
+            onEndTimeChange={(nextEnd) => handleChange('end_time', nextEnd)}
+            errors={{
+              date: fieldErrors.date,
+              start_at: fieldErrors.start_at,
+              end_at: fieldErrors.end_at,
+            }}
+            disabled={isPending}
+          />
+        </fieldset>
+
+        {liveUnavailableAttendees.length > 0 ? (
+          <div
+            className="status-banner status-banner-warning attendee-conflict-banner"
+            role="status"
+          >
+            <div>
+              <strong>Unavailable attendees:</strong>{' '}
+              {liveUnavailableAttendees
+                .map(
+                  (item) =>
+                    `${item.attendee_name} (${item.room_name}, ${formatIstTimeRange(
+                      item.start_at,
+                      item.end_at,
+                    )})`,
+                )
+                .join(' · ')}
             </div>
           </div>
-        </fieldset>
+        ) : null}
 
         {suggestionPanel ? (
           <div
@@ -585,6 +967,7 @@ export default function BookingForm({
                     <span className="suggestion-room-name">{altRoom.name}</span>
                     <span className="suggestion-room-meta">
                       {altRoom.capacity} seats · {altRoom.location}
+                      {isValidFutureWindow ? ' · Available' : ''}
                     </span>
                   </button>
                 ))}
@@ -612,6 +995,22 @@ export default function BookingForm({
           </Link>
         </div>
       </form>
+
+      <ConflictDialog
+        isOpen={Boolean(activeConflictPopup)}
+        title={activeConflictPopup?.title || 'Booking conflict'}
+        message={activeConflictPopup?.message || ''}
+        unavailableAttendees={activeConflictPopup?.unavailableAttendees || []}
+        recommendedRooms={activeConflictPopup?.recommendedRooms || []}
+        hasTimeWindow={isValidFutureWindow}
+        attendeesCount={effectiveAttendeesCount || attendeesCount}
+        onSelectAndRetry={handleSelectAndRetry}
+        onClose={() => {
+          setClientConflictPopup(null);
+          setIsServerPopupDismissed(true);
+        }}
+        isPending={isPending}
+      />
     </div>
   );
 }

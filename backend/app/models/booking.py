@@ -20,6 +20,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models import Base
 
 if TYPE_CHECKING:
+    from app.models.booking_attendee import BookingAttendee
     from app.models.room import Room
 
 
@@ -91,3 +92,9 @@ class Booking(Base):
     )
 
     room: Mapped["Room"] = relationship("Room", back_populates="bookings")
+    attendee_rows: Mapped[list["BookingAttendee"]] = relationship(
+        "BookingAttendee",
+        back_populates="booking",
+        cascade="all, delete-orphan",
+        order_by="BookingAttendee.id",
+    )

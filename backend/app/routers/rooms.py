@@ -35,9 +35,10 @@ def get_room_availability(
     start_at: str | None = Query(default=None),
     end_at: str | None = Query(default=None),
     exclude_booking_id: str | None = Query(default=None),
+    attendee_names: list[str] = Query(default=[]),
     db: Session = Depends(get_db),
 ) -> RoomAvailabilityResponse:
-    """Check selected room availability/capacity and suggest alternative active rooms."""
+    """Check selected room/attendee availability and suggest alternative active rooms."""
     try:
         params = AvailabilityQueryParams(
             room_id=room_id,
@@ -45,6 +46,7 @@ def get_room_availability(
             start_at=start_at,
             end_at=end_at,
             exclude_booking_id=exclude_booking_id,
+            attendee_names=attendee_names,
         )
     except ValidationError as exc:
         raise validation_error_from_pydantic(exc) from exc
@@ -55,4 +57,5 @@ def get_room_availability(
         start_at=params.start_at,
         end_at=params.end_at,
         exclude_booking_id=params.exclude_booking_id,
+        attendee_names=params.attendee_names,
     )

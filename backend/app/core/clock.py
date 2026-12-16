@@ -19,6 +19,13 @@ def floor_to_minute(dt: datetime, tz: ZoneInfo = IST) -> datetime:
     return to_ist(dt, tz).replace(second=0, microsecond=0)
 
 
+def format_ist_isoformat(dt: datetime) -> str:
+    """Serialize a datetime as an ISO 8601 string in Asia/Kolkata (+05:30)."""
+    if dt.tzinfo is None or dt.utcoffset() is None:
+        return dt.replace(tzinfo=IST).isoformat()
+    return dt.astimezone(IST).isoformat()
+
+
 class Clock(Protocol):
     """Protocol for injectable server clocks."""
 

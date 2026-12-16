@@ -157,6 +157,7 @@ export default function EditBookingPage() {
             start_time: extracted.startTime,
             end_time: extracted.endTime,
             attendees: String(booking.attendees),
+            attendee_names: booking.attendee_names || [],
           }}
           onSubmit={(payload) => updateMutation.mutate(payload)}
           isPending={updateMutation.isPending}

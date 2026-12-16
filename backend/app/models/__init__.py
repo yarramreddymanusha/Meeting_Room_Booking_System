@@ -8,6 +8,8 @@ class Base(DeclarativeBase):
 
 
 from app.models.booking import Booking  # noqa: E402
+from app.models.booking_attendee import BookingAttendee  # noqa: E402
+from app.models.employee import Employee  # noqa: E402
 from app.models.room import Room  # noqa: E402
 
-__all__ = ["Base", "Room", "Booking"]
+__all__ = ["Base", "Room", "Booking", "Employee", "BookingAttendee"]
