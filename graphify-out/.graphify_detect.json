@@ -1,0 +1,65 @@
+{
+  "files": {
+    "code": [
+      "D:\\Mirafra\\.specify\\init-options.json",
+      "D:\\Mirafra\\.specify\\integration.json",
+      "D:\\Mirafra\\.specify\\integrations\\none.manifest.json",
+      "D:\\Mirafra\\.specify\\integrations\\speckit.manifest.json",
+      "D:\\Mirafra\\.specify\\memory\\.constitution-template.json",
+      "D:\\Mirafra\\.specify\\scripts\\powershell\\check-prerequisites.ps1",
+      "D:\\Mirafra\\.specify\\scripts\\powershell\\common.ps1",
+      "D:\\Mirafra\\.specify\\scripts\\powershell\\create-new-feature.ps1",
+      "D:\\Mirafra\\.specify\\scripts\\powershell\\markdown_sections.py",
+      "D:\\Mirafra\\.specify\\scripts\\powershell\\resolve-template.ps1",
+      "D:\\Mirafra\\.specify\\scripts\\powershell\\setup-plan.ps1",
+      "D:\\Mirafra\\.specify\\scripts\\powershell\\setup-tasks.ps1",
+      "D:\\Mirafra\\.specify\\workflows\\speckit\\workflow.yml",
+      "D:\\Mirafra\\.specify\\workflows\\workflow-registry.json"
+    ],
+    "document": [
+      "D:\\Mirafra\\.specify\\memory\\constitution.md",
+      "D:\\Mirafra\\.specify\\templates\\checklist-template.md",
+      "D:\\Mirafra\\.specify\\templates\\constitution-template.md",
+      "D:\\Mirafra\\.specify\\templates\\plan-template.md",
+      "D:\\Mirafra\\.specify\\templates\\spec-template.md",
+      "D:\\Mirafra\\.specify\\templates\\tasks-template.md",
+      "D:\\Mirafra\\Docs\\Application Workflow Meeting Room Booking (V1).md",
+      "D:\\Mirafra\\Docs\\Implementation Roadmap Meeting Room Booking (V1).md",
+      "D:\\Mirafra\\Docs\\Memory.md",
+      "D:\\Mirafra\\Docs\\Mirafra_Antigravity_Sequential_Prompts.md",
+      "D:\\Mirafra\\Docs\\PRD Meeting Room Booking System (V1).md",
+      "D:\\Mirafra\\Docs\\TRD Meeting Room Booking System (V1).md",
+      "D:\\Mirafra\\specs\\001-meeting-room-booking\\checklists\\requirements.md",
+      "D:\\Mirafra\\specs\\001-meeting-room-booking\\contracts\\api-contract.md",
+      "D:\\Mirafra\\specs\\001-meeting-room-booking\\data-model.md",
+      "D:\\Mirafra\\specs\\001-meeting-room-booking\\plan.md",
+      "D:\\Mirafra\\specs\\001-meeting-room-booking\\quickstart.md",
+      "D:\\Mirafra\\specs\\001-meeting-room-booking\\research.md",
+      "D:\\Mirafra\\specs\\001-meeting-room-booking\\spec.md"
+    ],
+    "paper": [],
+    "image": [],
+    "video": []
+  },
+  "total_files": 33,
+  "total_words": 30011,
+  "needs_graph": false,
+  "warning": "Corpus is ~30,011 words - fits in a single context window. You may not need a graph.",
+  "unclassified_warning": null,
+  "skipped_sensitive": [],
+  "unclassified": [
+    "D:\\Mirafra\\.specify\\.gitignore"
+  ],
+  "walk_errors": [],
+  "ignored": [
+    "D:\\Mirafra\\.specify\\feature.json"
+  ],
+  "pruned_noise_dirs": [
+    "D:\\Mirafra\\.agents\\skills\\graphify\\",
+    "D:\\Mirafra\\.git\\",
+    "D:\\Mirafra\\graphify-out\\"
+  ],
+  "resolution_inputs": [],
+  "graphifyignore_patterns": 4,
+  "scan_root": "D:\\Mirafra"
+}

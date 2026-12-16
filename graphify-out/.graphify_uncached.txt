@@ -1,0 +1,19 @@
+D:\Mirafra\.specify\memory\constitution.md
+D:\Mirafra\.specify\templates\checklist-template.md
+D:\Mirafra\.specify\templates\constitution-template.md
+D:\Mirafra\.specify\templates\plan-template.md
+D:\Mirafra\.specify\templates\spec-template.md
+D:\Mirafra\.specify\templates\tasks-template.md
+D:\Mirafra\Docs\Application Workflow Meeting Room Booking (V1).md
+D:\Mirafra\Docs\Implementation Roadmap Meeting Room Booking (V1).md
+D:\Mirafra\Docs\Memory.md
+D:\Mirafra\Docs\Mirafra_Antigravity_Sequential_Prompts.md
+D:\Mirafra\Docs\PRD Meeting Room Booking System (V1).md
+D:\Mirafra\Docs\TRD Meeting Room Booking System (V1).md
+D:\Mirafra\specs\001-meeting-room-booking\checklists\requirements.md
+D:\Mirafra\specs\001-meeting-room-booking\contracts\api-contract.md
+D:\Mirafra\specs\001-meeting-room-booking\data-model.md
+D:\Mirafra\specs\001-meeting-room-booking\plan.md
+D:\Mirafra\specs\001-meeting-room-booking\quickstart.md
+D:\Mirafra\specs\001-meeting-room-booking\research.md
+D:\Mirafra\specs\001-meeting-room-booking\spec.md
